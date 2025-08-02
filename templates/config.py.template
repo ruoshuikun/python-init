@@ -1,0 +1,297 @@
+"""
+配置管理模块模板
+支持多环境配置、验证和类型转换
+"""
+
+import os
+import logging
+from typing import Optional, List, Dict, Any
+from dotenv import load_dotenv
+
+# 加载环境变量
+load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+class ConfigError(Exception):
+    """配置错误异常"""
+    pass
+
+class Config:
+    """应用配置管理类"""
+    
+    # =================================
+    # 基础配置
+    # =================================
+    APP_NAME: str = os.getenv('APP_NAME', 'MyProject')
+    APP_VERSION: str = os.getenv('APP_VERSION', '1.0.0')
+    APP_PORT: int = int(os.getenv('APP_PORT', 8000))
+    APP_HOST: str = os.getenv('APP_HOST', '0.0.0.0')
+    APP_DEBUG: bool = os.getenv('APP_DEBUG', 'false').lower() == 'true'
+    
+    # =================================
+    # 环境配置
+    # =================================
+    ENV: str = os.getenv('ENV', 'development')
+    ENVIRONMENT: str = os.getenv('ENVIRONMENT', 'local')
+    
+    # =================================
+    # 数据库配置
+    # =================================
+    DB_HOST: str = os.getenv('DB_HOST', 'localhost')
+    DB_PORT: int = int(os.getenv('DB_PORT', 5432))
+    DB_NAME: str = os.getenv('DB_NAME', 'myproject')
+    DB_USER: str = os.getenv('DB_USER', 'user')
+    DB_PASSWORD: str = os.getenv('DB_PASSWORD', 'password')
+    
+    # =================================
+    # Redis配置
+    # =================================
+    REDIS_HOST: str = os.getenv('REDIS_HOST', 'localhost')
+    REDIS_PORT: int = int(os.getenv('REDIS_PORT', 6379))
+    REDIS_DB: int = int(os.getenv('REDIS_DB', 0))
+    REDIS_PASSWORD: Optional[str] = os.getenv('REDIS_PASSWORD') or None
+    
+    # =================================
+    # 文件存储配置
+    # =================================
+    UPLOAD_DIR: str = os.getenv('UPLOAD_DIR', 'uploads')
+    STATIC_DIR: str = os.getenv('STATIC_DIR', 'static')
+    LOG_DIR: str = os.getenv('LOG_DIR', 'logs')
+    MAX_FILE_SIZE: int = int(os.getenv('MAX_FILE_SIZE', 10485760))  # 10MB
+    
+    # =================================
+    # 安全配置
+    # =================================
+    SECRET_KEY: str = os.getenv('SECRET_KEY', 'dev-secret-key')
+    JWT_SECRET_KEY: str = os.getenv('JWT_SECRET_KEY', 'dev-jwt-secret')
+    ENCRYPTION_KEY: str = os.getenv('ENCRYPTION_KEY', 'dev-encryption-key')
+    
+    # =================================
+    # 第三方服务配置
+    # =================================
+    # 邮件服务
+    EMAIL_HOST: str = os.getenv('EMAIL_HOST', 'localhost')
+    EMAIL_PORT: int = int(os.getenv('EMAIL_PORT', 587))
+    EMAIL_USER: str = os.getenv('EMAIL_USER', '')
+    EMAIL_PASSWORD: str = os.getenv('EMAIL_PASSWORD', '')
+    
+    # 云存储配置
+    AWS_ACCESS_KEY_ID: str = os.getenv('AWS_ACCESS_KEY_ID', '')
+    AWS_SECRET_ACCESS_KEY: str = os.getenv('AWS_SECRET_ACCESS_KEY', '')
+    AWS_BUCKET_NAME: str = os.getenv('AWS_BUCKET_NAME', '')
+    AWS_REGION: str = os.getenv('AWS_REGION', 'us-east-1')
+    
+    # =================================
+    # 监控和日志配置
+    # =================================
+    LOG_LEVEL: str = os.getenv('LOG_LEVEL', 'INFO')
+    SENTRY_DSN: str = os.getenv('SENTRY_DSN', '')
+    METRICS_ENABLED: bool = os.getenv('METRICS_ENABLED', 'false').lower() == 'true'
+    
+    # =================================
+    # 性能配置
+    # =================================
+    WORKER_PROCESSES: int = int(os.getenv('WORKER_PROCESSES', 4))
+    WORKER_CLASS: str = os.getenv('WORKER_CLASS', 'sync')
+    TIMEOUT: int = int(os.getenv('TIMEOUT', 300))
+    KEEPALIVE: int = int(os.getenv('KEEPALIVE', 5))
+    MAX_REQUESTS: int = int(os.getenv('MAX_REQUESTS', 1000))
+    MAX_REQUESTS_JITTER: int = int(os.getenv('MAX_REQUESTS_JITTER', 50))
+    
+    # =================================
+    # 功能开关
+    # =================================
+    FEATURE_EMAIL_VERIFICATION: bool = os.getenv('FEATURE_EMAIL_VERIFICATION', 'true').lower() == 'true'
+    FEATURE_RATE_LIMITING: bool = os.getenv('FEATURE_RATE_LIMITING', 'true').lower() == 'true'
+    FEATURE_CACHING: bool = os.getenv('FEATURE_CACHING', 'true').lower() == 'true'
+    FEATURE_ANALYTICS: bool = os.getenv('FEATURE_ANALYTICS', 'false').lower() == 'true'
+    
+    # =================================
+    # 工具方法
+    # =================================
+    
+    @classmethod
+    def get_database_url(cls) -> str:
+        """获取数据库连接URL"""
+        return f"postgresql://{cls.DB_USER}:{cls.DB_PASSWORD}@{cls.DB_HOST}:{cls.DB_PORT}/{cls.DB_NAME}"
+    
+    @classmethod
+    def get_redis_url(cls) -> str:
+        """获取Redis连接URL"""
+        auth = f":{cls.REDIS_PASSWORD}@" if cls.REDIS_PASSWORD else ""
+        return f"redis://{auth}{cls.REDIS_HOST}:{cls.REDIS_PORT}/{cls.REDIS_DB}"
+    
+    @classmethod
+    def is_development(cls) -> bool:
+        """判断是否为开发环境"""
+        return cls.ENV in ['development', 'dev', 'local']
+    
+    @classmethod
+    def is_production(cls) -> bool:
+        """判断是否为生产环境"""
+        return cls.ENV in ['production', 'prod']
+    
+    @classmethod
+    def is_testing(cls) -> bool:
+        """判断是否为测试环境"""
+        return cls.ENV in ['testing', 'test']
+    
+    # =================================
+    # 配置验证
+    # =================================
+    
+    @classmethod
+    def validate(cls) -> List[str]:
+        """验证配置并返回错误列表"""
+        errors = []
+        
+        # 验证必需的配置项
+        required_configs = [
+            ('APP_NAME', cls.APP_NAME),
+            ('SECRET_KEY', cls.SECRET_KEY),
+            ('DB_NAME', cls.DB_NAME),
+            ('DB_USER', cls.DB_USER),
+        ]
+        
+        for config_name, config_value in required_configs:
+            if not config_value or config_value.startswith('your-') or config_value.startswith('dev-'):
+                errors.append(f"{config_name} 未正确设置")
+        
+        # 验证端口范围
+        ports = [
+            ('APP_PORT', cls.APP_PORT),
+            ('DB_PORT', cls.DB_PORT),
+            ('REDIS_PORT', cls.REDIS_PORT),
+            ('EMAIL_PORT', cls.EMAIL_PORT),
+        ]
+        
+        for port_name, port_value in ports:
+            if not (1 <= port_value <= 65535):
+                errors.append(f"{port_name} 必须在 1-65535 范围内，当前值: {port_value}")
+        
+        # 验证环境值
+        valid_envs = ['development', 'dev', 'testing', 'test', 'production', 'prod', 'local']
+        if cls.ENV not in valid_envs:
+            errors.append(f"ENV 必须是 {valid_envs} 中的一个，当前值: {cls.ENV}")
+        
+        # 验证日志级别
+        valid_log_levels = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+        if cls.LOG_LEVEL not in valid_log_levels:
+            errors.append(f"LOG_LEVEL 必须是 {valid_log_levels} 中的一个，当前值: {cls.LOG_LEVEL}")
+        
+        # 验证文件大小
+        if cls.MAX_FILE_SIZE <= 0:
+            errors.append(f"MAX_FILE_SIZE 必须大于0，当前值: {cls.MAX_FILE_SIZE}")
+        
+        # 生产环境特殊验证
+        if cls.is_production():
+            if cls.SECRET_KEY.startswith('dev-'):
+                errors.append("生产环境不能使用开发环境的 SECRET_KEY")
+            
+            if cls.APP_DEBUG:
+                errors.append("生产环境不能开启 DEBUG 模式")
+            
+            if cls.DB_PASSWORD == 'password':
+                errors.append("生产环境不能使用默认数据库密码")
+        
+        return errors
+    
+    @classmethod
+    def validate_and_raise(cls) -> None:
+        """验证配置，如果有错误则抛出异常"""
+        errors = cls.validate()
+        if errors:
+            error_msg = "配置验证失败:\n" + "\n".join(f"- {error}" for error in errors)
+            logger.error(error_msg)
+            raise ConfigError(error_msg)
+        
+        logger.info(f"配置验证通过 - 环境: {cls.ENV}")
+    
+    # =================================
+    # 调试工具
+    # =================================
+    
+    @classmethod
+    def debug_info(cls) -> Dict[str, Any]:
+        """获取调试信息（隐藏敏感信息）"""
+        sensitive_keys = ['PASSWORD', 'SECRET', 'KEY', 'TOKEN', 'DSN']
+        
+        debug_info = {}
+        for attr_name in dir(cls):
+            if not attr_name.startswith('_') and attr_name.isupper():
+                value = getattr(cls, attr_name)
+                
+                # 隐藏敏感信息
+                if any(sensitive_key in attr_name for sensitive_key in sensitive_keys):
+                    if value:
+                        value = "***HIDDEN***"
+                    else:
+                        value = ""
+                
+                debug_info[attr_name] = value
+        
+        return debug_info
+    
+    @classmethod
+    def print_debug_info(cls) -> None:
+        """打印调试信息"""
+        info = cls.debug_info()
+        print(f"\n{'='*60}")
+        print(f"配置信息 - 环境: {cls.ENV}")
+        print(f"{'='*60}")
+        
+        categories = {
+            '应用配置': ['APP_NAME', 'APP_VERSION', 'APP_PORT', 'APP_HOST', 'APP_DEBUG'],
+            '环境配置': ['ENV', 'ENVIRONMENT'],
+            '数据库配置': ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'],
+            'Redis配置': ['REDIS_HOST', 'REDIS_PORT', 'REDIS_DB', 'REDIS_PASSWORD'],
+            '文件存储': ['UPLOAD_DIR', 'STATIC_DIR', 'LOG_DIR', 'MAX_FILE_SIZE'],
+            '安全配置': ['SECRET_KEY', 'JWT_SECRET_KEY', 'ENCRYPTION_KEY'],
+            '性能配置': ['WORKER_PROCESSES', 'WORKER_CLASS', 'TIMEOUT'],
+            '功能开关': ['FEATURE_EMAIL_VERIFICATION', 'FEATURE_RATE_LIMITING', 'FEATURE_CACHING', 'FEATURE_ANALYTICS'],
+        }
+        
+        for category, keys in categories.items():
+            print(f"\n{category}:")
+            for key in keys:
+                if key in info:
+                    print(f"  {key}: {info[key]}")
+        
+        print(f"\n{'='*60}")
+    
+    @classmethod
+    def export_env(cls, filename: str = '.env.export') -> None:
+        """导出当前配置为环境变量文件"""
+        info = cls.debug_info()
+        
+        with open(filename, 'w') as f:
+            f.write(f"# 配置导出 - 环境: {cls.ENV}\n")
+            f.write(f"# 导出时间: {os.popen('date').read().strip()}\n\n")
+            
+            for key, value in sorted(info.items()):
+                if isinstance(value, bool):
+                    value = str(value).lower()
+                f.write(f"{key}={value}\n")
+        
+        print(f"配置已导出到: {filename}")
+
+# =================================
+# 全局配置实例
+# =================================
+config = Config()
+
+# =================================
+# 主模块执行
+# =================================
+if __name__ == "__main__":
+    try:
+        config.validate_and_raise()
+        config.print_debug_info()
+        print(f"\n✅ 配置验证通过！")
+    except ConfigError as e:
+        print(f"\n❌ 配置错误: {e}")
+        exit(1)
+    except Exception as e:
+        print(f"\n❌ 验证过程中发生错误: {e}")
+        exit(1)

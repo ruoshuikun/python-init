@@ -1,0 +1,302 @@
+# =================================
+# Docker Compose 配置模板
+# =================================
+version: '3.8'
+
+# =================================
+# 网络配置
+# =================================
+networks:
+  app-network:
+    driver: bridge
+  database-network:
+    driver: bridge
+
+# =================================
+# 数据卷配置
+# =================================
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  app_logs:
+    driver: local
+  app_uploads:
+    driver: local
+
+# =================================
+# 服务配置
+# =================================
+services:
+  
+  # =================================
+  # 应用服务
+  # =================================
+  app:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - APP_PORT=${APP_PORT:-8000}
+        - BUILD_ENV=${ENV:-production}
+    container_name: ${APP_NAME:-myproject}-app
+    restart: unless-stopped
+    
+    # 端口映射
+    ports:
+      - "${APP_PORT:-8000}:${APP_PORT:-8000}"
+    
+    # 环境变量
+    env_file:
+      - .env
+    environment:
+      - ENV=production
+      - PYTHONPATH=/app
+    
+    # 数据卷挂载
+    volumes:
+      - app_logs:/app/logs
+      - app_uploads:/app/uploads
+      - ./config:/app/config:ro
+    
+    # 依赖服务
+    depends_on:
+      - db
+      - redis
+    
+    # 网络配置
+    networks:
+      - app-network
+      - database-network
+    
+    # 健康检查
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${APP_PORT:-8000}/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    
+    # 资源限制
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+  # =================================
+  # 数据库服务
+  # =================================
+  db:
+    image: postgres:15-alpine
+    container_name: ${APP_NAME:-myproject}-db
+    restart: unless-stopped
+    
+    # 端口映射（可选，开发环境使用）
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    
+    # 环境变量
+    environment:
+      - POSTGRES_DB=${DB_NAME:-myproject}
+      - POSTGRES_USER=${DB_USER:-user}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-password}
+      - POSTGRES_INITDB_ARGS=--encoding=UTF-8 --lc-collate=C --lc-ctype=C
+    
+    # 数据卷挂载
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    
+    # 网络配置
+    networks:
+      - database-network
+    
+    # 健康检查
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-user} -d ${DB_NAME:-myproject}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    
+    # 资源限制
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+
+  # =================================
+  # Redis 服务
+  # =================================
+  redis:
+    image: redis:7-alpine
+    container_name: ${APP_NAME:-myproject}-redis
+    restart: unless-stopped
+    
+    # 启动命令
+    command: >
+      redis-server 
+      --requirepass ${REDIS_PASSWORD:-}
+      --appendonly yes
+      --appendfsync everysec
+    
+    # 端口映射（可选，开发环境使用）
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    
+    # 数据卷挂载
+    volumes:
+      - redis_data:/data
+      - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    
+    # 网络配置
+    networks:
+      - app-network
+    
+    # 健康检查
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    
+    # 资源限制
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.25'
+
+  # =================================
+  # Nginx 反向代理（可选）
+  # =================================
+  nginx:
+    image: nginx:alpine
+    container_name: ${APP_NAME:-myproject}-nginx
+    restart: unless-stopped
+    
+    # 端口映射
+    ports:
+      - "80:80"
+      - "443:443"
+    
+    # 数据卷挂载
+    volumes:
+      - ./config/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./config/ssl:/etc/nginx/ssl:ro
+      - app_uploads:/var/www/uploads:ro
+    
+    # 依赖服务
+    depends_on:
+      - app
+    
+    # 网络配置
+    networks:
+      - app-network
+    
+    # 健康检查
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # =================================
+  # 监控服务（可选）
+  # =================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ${APP_NAME:-myproject}-prometheus
+    restart: unless-stopped
+    
+    # 端口映射
+    ports:
+      - "9090:9090"
+    
+    # 数据卷挂载
+    volumes:
+      - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    
+    # 启动命令
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    
+    # 网络配置
+    networks:
+      - app-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ${APP_NAME:-myproject}-grafana
+    restart: unless-stopped
+    
+    # 端口映射
+    ports:
+      - "3000:3000"
+    
+    # 环境变量
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+    
+    # 数据卷挂载
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+    
+    # 网络配置
+    networks:
+      - app-network
+
+# =================================
+# 开发环境覆盖配置
+# =================================
+# 使用: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+---
+# docker-compose.dev.yml 示例内容
+version: '3.8'
+
+services:
+  app:
+    build:
+      args:
+        - BUILD_ENV=development
+    environment:
+      - ENV=development
+      - APP_DEBUG=true
+    volumes:
+      - .:/app:cached  # 代码热重载
+      - /app/__pycache__  # 排除缓存目录
+    ports:
+      - "${APP_PORT:-8000}:${APP_PORT:-8000}"
+    command: python -m flask run --host=0.0.0.0 --port=${APP_PORT:-8000} --debug
+
+  db:
+    ports:
+      - "${DB_PORT:-5432}:5432"  # 开发环境暴露数据库端口
+
+  redis:
+    ports:
+      - "${REDIS_PORT:-6379}:6379"  # 开发环境暴露 Redis 端口
+
+# =================================
+# 生产环境配置说明
+# =================================
+# 生产环境部署时的注意事项：
+# 1. 移除开发用的端口暴露
+# 2. 配置 SSL 证书
+# 3. 设置资源限制
+# 4. 配置日志轮转
+# 5. 设置监控告警
+# 6. 配置数据备份
